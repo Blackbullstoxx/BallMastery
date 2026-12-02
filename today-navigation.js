@@ -6,6 +6,7 @@ const todayNavigation=(()=>{
  function capture(){positions.set(key(),window.scrollY);if(screen==='section')playerCards.leaveCompletion?.()}
  function restoreScroll(){const top=positions.get(key())||0;window.requestAnimationFrame(()=>window.scrollTo({top,behavior:'instant'}))}
  function restore(){const unfinished=Object.keys(runs).filter(k=>runs[k].day===date()&&runs[k].phase!=='done');screen=unfinished.length?'section':'areas';if(unfinished.length&&!unfinished.includes(activeSection)){activeSection=unfinished[0];run=runs[activeSection]}positions.clear()}
+ function showOverviewOnReturn(){screen='areas';positions.delete('areas')}
  function open(next){
   if(tab==='today'&&screen===next)return;
   if(tab==='today')capture();
@@ -59,6 +60,6 @@ const todayNavigation=(()=>{
   if(screen==='section')items.push(['section',sectionNames[activeSection]]);
   return `<nav class="today-subnav${screen==='section'?' has-area':''}" aria-label="Heute-Ansichten">${items.map(([view,label])=>`<button type="button" data-today-view="${view}"${screen===view?' aria-current="page"':''}>${esc(label)}</button>`).join('')}</nav>`;
  }
- return {capture,restoreScroll,restore,open,render:renderView,rating,status,label,sections,goal,areaMarkup,bind,screen:()=>screen};
+ return {capture,restoreScroll,restore,showOverviewOnReturn,open,render:renderView,rating,status,label,sections,goal,areaMarkup,bind,screen:()=>screen};
 })();
 
