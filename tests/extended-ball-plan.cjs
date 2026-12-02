@@ -100,3 +100,11 @@ ctx.reconcileBallDayPlan('001',true);
 assert(ctx.run.masteredWeekly.includes('001'));
 assert(ctx.dailyPlanSettled(ctx.run));
 console.log('PASS: canonical order, extra set numbering, completed-area reopening, optional weekly timing, restoration and explicit mastery.');
+
+// Removing the last unstarted exercise must also clear the old training view.
+ctx.state.completedPlans={};ctx.state.blockDone={};ctx.plan=()=>[];
+ctx.run=ctx.runs.ball={day,section:'ball',plan:extra,index:0,phase:'ready',completedSets:[],completedBlocks:[]};
+ctx.reconcileBallDayPlan();
+assert.equal(ctx.runs.ball,undefined);
+assert.equal(ctx.run,null);
+console.log('PASS: removing the final unstarted exercise clears the outdated run');

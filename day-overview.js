@@ -221,7 +221,12 @@ function reconcileBallDayPlan(priorWeekly, mastered=false){
   }
   if(total&&rows.slice(first).every((_,offset)=>completedSets.includes(first+offset)))completedBlocks.push(rows.length-1);
  }
- if(!rows.length)return;
+ if(!rows.length){
+  // No completed or in-progress work survived the schedule change.
+  delete runs.ball;
+  if(run===visible)run=null;
+  return;
+ }
  const isDone=index=>completedSets.includes(index)||skippedSets.includes(index);
  const isOpen=(row,index)=>!isDone(index)&&!(row.kind==='Wochenübung'&&row.key===optionalWeekly);
  const open=rows.findIndex(isOpen);
