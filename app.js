@@ -44,7 +44,7 @@ function beep(long=false,end=false){if(!audio)return;if(audio.state!=='running')
 // iOS can leave even a "running" context silent after the display was locked.
 // Recreate it on the next explicit start/resume tap, while user activation is available.
 let audioNeedsReset=false,audioAction=0;
-function invalidateAudio(){audioNeedsReset=true;audioAction++;silence()}
+function invalidateAudio(){audioNeedsReset=true;audioAction++;wakePreparation=null;silence()}
 async function ensureAudio(){
  if(!audio||audioNeedsReset||audio.state==='closed'||audio.state==='interrupted'){
   const old=audio;silence();audio=null;
@@ -72,19 +72,41 @@ async function prepareTimerAudio(){
 }
 async function testSound(){try{await ensureAudio();silence();beep(false,true)}catch{toast('Ton konnte nicht gestartet werden. Bitte Medienlautstärke prüfen.')}}
 
-let wakePending=false,wakeRetries=0,wakeWarning=false,wakeRetryAt=0;
-function needsScreenAwake(){return !document.hidden&&tab==='today'&&run&&!run.paused&&['count','work','rest'].includes(run.phase)}
+let wakePending=false,wakeRetries=0,wakeWarning=false,wakeRetryAt=0,wakePreparation=null;
+function needsScreenAwake(){
+ if(document.hidden||tab!=='today'||!run||isReadOnly())return false;
+ return (!run.paused&&['count','work','rest'].includes(run.phase))||
+  (wakePreparation?.run===run&&wakePreparation.index===run.index&&wakePreparation.selection===run.navigationVersion);
+}
+function beginWakePreparation(){
+ const preparation={run,index:run.index,selection:run.navigationVersion};
+ wakePreparation=preparation;wakeRetries=0;wakeRetryAt=0;wakeWarning=false;
+ void syncScreenAwake();
+ return ()=>{
+  if(wakePreparation===preparation)wakePreparation=null;
+  void syncScreenAwake();
+ };
+}
 function warnScreenSleep(){if(!wakeWarning&&needsScreenAwake()){wakeWarning=true;toast('Display kann sich ausschalten. Bitte automatische Sperre am Gerät prüfen.')}}
+function retryScreenAwake(){
+ if(!needsScreenAwake())return;
+ const delay=Math.min(5000,500*2**Math.min(wakeRetries++,4));
+ wakeRetryAt=Date.now()+delay;
+ if(wakeRetries>=3)warnScreenSleep();
+ setTimeout(()=>syncScreenAwake(),delay);
+}
 async function syncScreenAwake(){
  if(!needsScreenAwake()){const old=wake;wake=null;if(old&&!old.released)old.release().catch(()=>{});return}
  if(wake&&!wake.released||wakePending||Date.now()<wakeRetryAt)return;
  if(!navigator.wakeLock){warnScreenSleep();return}
  wakePending=true;
- try{const lock=await navigator.wakeLock.request('screen');
+ try{
+  const lock=await navigator.wakeLock.request('screen');
   if(!needsScreenAwake()){await lock.release();return}
+  if(lock.released){retryScreenAwake();return}
   wake=lock;
-  lock.addEventListener('release',()=>{if(wake!==lock)return;wake=null;if(needsScreenAwake()){const delay=Math.min(5000,500*2**Math.min(wakeRetries++,4));wakeRetryAt=Date.now()+delay;setTimeout(()=>syncScreenAwake(),delay)}});
- }catch{wakeRetryAt=Date.now()+5000;warnScreenSleep()}finally{wakePending=false}
+  lock.addEventListener('release',()=>{if(wake!==lock)return;wake=null;retryScreenAwake()});
+ }catch{retryScreenAwake()}finally{wakePending=false}
 }
 
 async function refreshScreenAwakeAfterAudio(){
@@ -110,7 +132,12 @@ function scrollTimerIntoView(navigation=false){
   (card.querySelector('.technique-progress')||card).scrollIntoView({block:'start',inline:'nearest',behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
  });
 }
-async function countdown(){const expected=run,selection=run.navigationVersion;if(typeof playerCards!=='undefined'&&playerCards.trainingPaused())return;refreshColourPlan(run,true);colourPerception.stop();const colourReady=colourPerception.prepare(),audioReady=prepareTimerAudio();if(!await audioReady||!await colourReady){colourPerception.stop();return;}if(run!==expected||run.navigationVersion!==selection)return;try{await ensureAudio()}catch{colourPerception.stop();toast('Ton konnte nicht aktiviert werden. Bitte erneut starten.');return}if(run!==expected||run.navigationVersion!==selection||playerCards.trainingPaused())return;wakeRetries=0;wakeRetryAt=0;wakeWarning=false;silence();run.paused=false;if(run.plan[run.index].colour&&run.colourResults)delete run.colourResults[run.index];run.phase='count';run.remaining=5;run.deadline=Date.now()+5000;run.last=5;beep();renderRunner();clearInterval(tick);tick=setInterval(update,100);scrollTimerIntoView()}
+async function countdown(){const expected=run,selection=run.navigationVersion;if(typeof playerCards!=='undefined'&&playerCards.trainingPaused())return;
+ const finishWakePreparation=beginWakePreparation();
+ try{
+  refreshColourPlan(run,true);colourPerception.stop();const colourReady=colourPerception.prepare(),audioReady=prepareTimerAudio();if(!await audioReady||!await colourReady){colourPerception.stop();return;}if(run!==expected||run.navigationVersion!==selection)return;try{await ensureAudio()}catch{colourPerception.stop();toast('Ton konnte nicht aktiviert werden. Bitte erneut starten.');return}if(run!==expected||run.navigationVersion!==selection||document.hidden||tab!=='today'||playerCards.trainingPaused())return;silence();run.paused=false;if(run.plan[run.index].colour&&run.colourResults)delete run.colourResults[run.index];run.phase='count';run.remaining=5;run.deadline=Date.now()+5000;run.last=5;beep();renderRunner();clearInterval(tick);tick=setInterval(update,100);scrollTimerIntoView()
+ }finally{finishWakePreparation()}
+}
 function timerText(n){return run?.phase==='count'?n:String(Math.floor(Math.ceil(n)/60)).padStart(2,'0')+':'+String(Math.ceil(n)%60).padStart(2,'0')}
 function timerFraction(r,now=Date.now()){
  const d=r?.plan?.[r.index];if(!d)return 0;
@@ -125,7 +152,12 @@ function begin(phase,seconds){if(typeof playerCards!=='undefined'&&playerCards.t
 function update(){if(isReadOnly())return;void syncScreenAwake();syncBallTime();if(checkTrainingDay()){render();return}if(!run||run.paused||['ready','review','done'].includes(run.phase))return;refreshTimerRing();const now=Date.now(),n=Math.max(0,Math.ceil((run.deadline-now)/1000));if(n!==run.last){if(run.phase==='rest'&&sameNext()&&run.last>5&&n<=5&&n>0)scrollTimerIntoView();run.last=n;run.remaining=n;if(n>0&&n<=5&&(run.phase==='count'||run.phase==='rest'&&sameNext()))beep();if(n>0)refreshDayOverview();$('#time')&&($('#time').textContent=timerText(n))}if(n>0&&now-(run.lastLocalCheckpoint??0)>=30000)save();if(n===0){if(run.phase==='count'){beep(true);begin('work',run.extraSeconds||run.plan[run.index].work)}else if(run.phase==='work'){if(run.individual){endIndividualJuggling();beep(false,true);return}if(run.section==='juggling'&&run.extraSeconds&&finishJugglingExtra()){beep(false,true);if(typeof dropboxBackup!=='undefined')dropboxBackup.changed(true);return}colourPerception.finishSet();const finished=run.plan[run.index];countCompletedSet(finished);beep(false,true);if(run.index===run.plan.length-1){clearInterval(tick);run.phase='review';renderRunner()}else if(run.plan[run.index].rest>0)begin('rest',run.plan[run.index].rest);else{run.phase='review';renderRunner()}if(run.phase!=='done'&&typeof dropboxBackup!=='undefined')dropboxBackup.changed(true)}else if(run.phase==='rest'){if(sameNext()){run.index++;beep(true);begin('work',run.plan[run.index].work)}else{run.phase='review';renderRunner()}}}}
 function sameNext(){const current=run.plan[run.index],next=run.plan[run.index+1];return !!next&&next.set===current?.set+1&&next.key===current.key&&next.kind===current.kind&&!trainingSetDone(run,run.index+1)}
 function pauseRun(){if(isReadOnly())return;colourPerception.stop(true);if(!run.paused){run.remaining=Math.max(0,(run.deadline-Date.now())/1000);run.paused=true;silence();if(!(run.section==='ball'&&run.phase==='rest'&&sameNext()))prepareTrainingContinuation(run);run.last=Math.ceil(run.remaining)}renderRunner();if(typeof dropboxBackup!=='undefined')dropboxBackup.changed(true)}
-async function resumeRun(){const expected=run,selection=run.navigationVersion;if(typeof playerCards!=='undefined'&&playerCards.trainingPaused())return;refreshColourPlan(run);const colourReady=colourPerception.prepare(),audioReady=prepareTimerAudio();if(!await audioReady||!await colourReady){colourPerception.stop();return;}try{await ensureAudio()}catch{colourPerception.stop();toast('Ton konnte nicht aktiviert werden. Bitte erneut starten.');return}if(run!==expected||run.navigationVersion!==selection||playerCards.trainingPaused())return;wakeRetries=0;wakeRetryAt=0;wakeWarning=false;run.paused=false;run.deadline=Date.now()+run.remaining*1000;clearInterval(tick);tick=setInterval(update,100);renderRunner();scrollTimerIntoView()}
+async function resumeRun(){const expected=run,selection=run.navigationVersion;if(typeof playerCards!=='undefined'&&playerCards.trainingPaused())return;
+ const finishWakePreparation=beginWakePreparation();
+ try{
+  refreshColourPlan(run);const colourReady=colourPerception.prepare(),audioReady=prepareTimerAudio();if(!await audioReady||!await colourReady){colourPerception.stop();return;}try{await ensureAudio()}catch{colourPerception.stop();toast('Ton konnte nicht aktiviert werden. Bitte erneut starten.');return}if(run!==expected||run.navigationVersion!==selection||document.hidden||tab!=='today'||playerCards.trainingPaused())return;run.paused=false;run.deadline=Date.now()+run.remaining*1000;clearInterval(tick);tick=setInterval(update,100);renderRunner();scrollTimerIntoView()
+ }finally{finishWakePreparation()}
+}
 function masteredControl(d){const eligible=d.kind==='Wochenübung'&&!run.repeatMode;if(!eligible)return '';if(d.key!==drills[state.current].id||state.finished)return '';return run.masterConfirm?'<section class="card weekly-mastery-panel" aria-label="Wochenübung wechseln"><h3>Nächste Wochenübung?</h3><p>Möchtest du wirklich wechseln?</p><div class="two"><button id="confirm-master">Ja, wechseln</button><button id="cancel-master">Abbrechen</button></div></section>':'<section class="card weekly-mastery-panel" aria-label="Wochenübung wechseln"><div class="weekly-switch-row"><h3>Nächste Wochenübung?</h3><button id="run-master">Jetzt wechseln</button></div></section>'}
 function masterRunDrill(){
  if(isReadOnly()||!run.masterConfirm||run.repeatMode||state.finished)return;
@@ -401,7 +433,7 @@ const prepareImport=text=>{try{const data=JSON.parse(text);if(!validBackup(data)
 $('#import').onchange=async e=>{try{if(e.target.files[0])prepareImport(await e.target.files[0].text())}catch{toast('Datei konnte nicht gelesen werden.')}};$('#import-paste').onclick=()=>prepareImport($('#import-text').value);
 $('#reset-settings').onclick=()=>confirmInline($('#reset-confirm'),'Einstellungen zurücksetzen? Wochenübung, Fortschritt und Bestleistungen bleiben erhalten.',()=>{const d=defaults();['work','rest','sets','groups','reviews','feintSets','feintWork','feintRest','juggleMinutes','extrasEnabled','extraSets','extraIds','weekdays','colourSets'].forEach(k=>state[k]=d[k]);save();render();toast('Einstellungen zurückgesetzt')});$('#reset-all').onclick=()=>confirmInline($('#reset-confirm'),'Alle Einstellungen, Fortschritte und Bestwerte auf diesem Gerät endgültig löschen? Sichere vorher ein Backup.',()=>{clearRuns();clearBackupStatus();speechTestLog.reset();if(typeof dropboxBackup!=='undefined')dropboxBackup.localReplaced();state=defaults();save();render();toast('Alle App-Daten gelöscht')})}
 
-function switchTab(next){if(tab==='today'&&next!==tab)todayNavigation.capture();if(run&&next!==tab&&!['ready','review','done'].includes(run.phase)&&!run.paused)pauseRun();document.querySelectorAll('video').forEach(v=>v.pause());tab=next;render();if(next==='today')todayNavigation.restoreScroll()}
+function switchTab(next){if(tab==='today'&&next!==tab)todayNavigation.capture();if(run&&next!==tab&&!['ready','review','done'].includes(run.phase)&&!run.paused)pauseRun();document.querySelectorAll('video').forEach(v=>v.pause());tab=next;if(next!=='today'){wakePreparation=null;void syncScreenAwake()}render();if(next==='today')todayNavigation.restoreScroll()}
 $('#view').addEventListener('click',showBallTrainingStart);document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));window.addEventListener('pagehide',()=>{colourPerception.stop(true);invalidateAudio();checkpointTraining()});document.addEventListener('visibilitychange',()=>{if(document.hidden){colourPerception.stop(true);invalidateAudio();checkpointTraining()}if(!document.hidden&&checkTrainingDay()){render();return}if(document.hidden&&run&&!['ready','review','done'].includes(run.phase)){if(!run.paused)pauseRun()}void syncScreenAwake()});window.addEventListener('pageshow',()=>syncScreenAwake());window.addEventListener('focus',()=>syncScreenAwake());fetch('drills.json?v=93').then(r=>r.json()).then(d=>{drills=d;state.current=Math.max(0,Math.min(state.current,drills.length-1));playerCards.init();const migrated=backfillWeeklyRatingDays(),recovered=recoverWeeklyRatingDays();if(recovered)playerCards.repairWeeklyRating();restoreTraining();if(migrated||recovered)save();render()}).catch(()=>$('#view').textContent='Übungsliste konnte nicht geladen werden. Bitte neu laden.');
 
 function scheduleMidnightRefresh(){clearTimeout(midnightTimer);const now=new Date(),next=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1);midnightTimer=setTimeout(()=>{if(checkTrainingDay())render();scheduleMidnightRefresh()},Math.max(1000,next-now+100))}
