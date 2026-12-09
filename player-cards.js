@@ -238,7 +238,10 @@ const playerCards=(()=>{
   init();
   const earned=snapshot(),c=config(),daily=c.dailyRatings;
   const repair=previous=>totalFor([earned.values[0],...previous.values.slice(1)],previous.visible,earned.ballDots);
-  daily.to=repair(daily.to);c.lastShown=repair(c.lastShown);
+  daily.to=repair(daily.to);
+  const repairedCard=repair(c.lastShown);
+  // A rating repair may advance the calculated tier before the next reveal.
+  if(repairedCard.tier<=c.lastShown.tier)c.lastShown=repairedCard;
   for(const reveal of [c.reveal,c.sectionReveals?.ball])if(reveal?.section==='ball'&&reveal.day===date())reveal.to=repair(reveal.to);
  }
  function completed(section){
@@ -246,7 +249,11 @@ const playerCards=(()=>{
   const c=state.playerCard,daily=c.dailyRatings,raw=snapshot(),from=daily.to,values=[...from.values],index=areas.indexOf(section);
   daily.times[section]=activeTimes()[section];values[index]=raw.values[index];values[3]=committedDiligence(daily,[...new Set([...(state.blockDone?.[date()]||[]),section])]);
   const to=totalFor(values,raw.visible,section==='ball'?raw.ballDots:from.ballDots);daily.to=to;
-  c.reveal={day:date(),section,from,to,seen:false};c.lastShown=to;c.sectionReveals[section]=JSON.parse(JSON.stringify(c.reveal));
+  // An upgrade starts at the last awarded card, even when the daily
+  // baseline was recalculated at the new tier before this completion.
+  const previousCard=c.lastShown;
+  const revealFrom=previousCard.tier<to.tier?previousCard:from;
+  c.reveal={day:date(),section,from:revealFrom,to,seen:false};c.lastShown=to;c.sectionReveals[section]=JSON.parse(JSON.stringify(c.reveal));
  }
  function destroy(){if(dispose)dispose();dispose=null}
  function mount(host,{section='ball',animate=false,from=null,to=snapshot(),correction=false,allowReplay=false,displayChanges=false}={}){

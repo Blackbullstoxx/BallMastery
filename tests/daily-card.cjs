@@ -24,3 +24,22 @@ day='2026-11-12';cards.init();assert.equal(ctx.state.playerCard.dailyRatings.day
 reading=true;const before=JSON.stringify(ctx.state);cards.collectionSnapshot();assert.equal(JSON.stringify(ctx.state),before,'read-only display cannot mutate a backup');
 const app=fs.readFileSync(__dirname+'/../app.js','utf8');const records=app.slice(app.indexOf('function renderRecords('),app.indexOf('function renderRecords(')+5000);assert(records.indexOf('playerCards.collectionMarkup()')<records.indexOf('todayNavigation.goal()'));
 console.log('PASS: committed area ratings, cumulative daily baseline, isolated diligence times, backup validation/round trip, negative correction, next day, read-only and goal placement.');
+
+// A recalculated daily baseline can already be in the newly earned tier.
+// The upgrade and its replay must start at the last awarded card.
+reading=false;
+ctx.state={current:65,groups:{ball:true,toe:false,feints:false},scores:[],practiceCounts:{},sessions:[],blockDone:{}};
+cards.init();
+const card=ctx.state.playerCard;
+const visible=[true,false,false,true];
+card.lastShown={values:[73,30,30,30],visible,ballDots:0,total:59,tier:1};
+card.dailyRatings.to={values:[75,30,30,30],visible,ballDots:0,total:60,tier:2};
+const dailyBaseline=JSON.stringify(card.dailyRatings.from);
+ctx.state.current=70;
+cards.repairWeeklyRating();
+assert.equal(card.lastShown.total,59,'rating repair must leave the previous tier available');
+cards.completed('ball');
+assert.equal(card.reveal.from.total,59,'upgrade starts at the last awarded Bronze Plus card');
+assert.equal(card.reveal.to.tier,2,'the target remains Silver');
+assert.equal(JSON.stringify(card.dailyRatings.from),dailyBaseline,'the daily baseline remains separate');
+assert.equal(card.sectionReveals.ball.from.total,59,'replaying uses the same old card');
